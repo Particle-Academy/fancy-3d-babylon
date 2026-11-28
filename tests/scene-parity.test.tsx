@@ -15,7 +15,8 @@ vi.mock("../src/painters", async (importOriginal) => {
 
 import { paintWidget } from "../src/painters";
 import { createCard3D } from "../src/primitives";
-import { clearColorOf, overlayScale, toBabylonPlacements } from "../src/react";
+import { clearColorOf, createSceneCard, overlayScale, toBabylonPlacements } from "../src/react";
+import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 
 /**
  * The same Scene must look the same on Babylon.js as in the DOM renderer.
@@ -102,6 +103,31 @@ describe("createCard3D", () => {
     expect(subs).toHaveLength(6);
     expect(mesh.subMeshes).toHaveLength(6);
     expect(subs[1].diffuseColor.toHexString().toLowerCase()).toBe(SCENE_PALETTES.light.edge);
+  });
+});
+
+describe("SceneView cards", () => {
+  const at = { id: "owner", x: -3.3, y: -0.05, z: 0, width: 2.4, height: 1.5, pixelWidth: 240, pixelHeight: 150 };
+  const node = { id: "owner", position: { x: 660, y: 40 }, size: { w: 240, h: 150 }, widget: KPI };
+
+  it("paints a card FLAT by default, facing the front-on camera, as the DOM draws it", () => {
+    // A card with thickness shows its inner side face to the camera when it is
+    // off-centre: a lit 1px line outside its border that the DOM card lacks.
+    const mesh = createSceneCard({ scene, node, at, theme: "light", depth: 0, edgeColor: "#e4e4e7" });
+    expect(mesh.getTotalVertices()).toBe(4);
+    expect(mesh.position.asArray()).toEqual([at.x, at.y, at.z]);
+    // Its face normal points at the front-on camera on +z (a plane facing away
+    // would be back-face culled and the card would vanish).
+    mesh.computeWorldMatrix(true);
+    const normals = mesh.getVerticesData("normal")!;
+    const n = Vector3.TransformNormal(new Vector3(normals[0], normals[1], normals[2]), mesh.getWorldMatrix());
+    expect(n.z).toBeGreaterThan(0.99);
+  });
+
+  it("extrudes only when a depth is asked for, its face still on the scene plane", () => {
+    const mesh = createSceneCard({ scene, node, at, theme: "light", depth: 0.06, edgeColor: "#e4e4e7" });
+    expect(mesh.getTotalVertices()).toBe(24);
+    expect(mesh.position.z + 0.06 / 2).toBeCloseTo(at.z);
   });
 });
 

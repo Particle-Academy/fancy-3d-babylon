@@ -22,7 +22,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   definition (`sceneToWorld`, `frameScene`, `SCENE_PALETTES`). Options: `theme`,
   `background` (`"theme"` | `"transparent"` | a colour), `showGrid` / `gridSize`
   (the DOM Canvas dot grid), `yaw`, `live(node)` to mount a node as live React on
-  a `<Monitor>`, `depth`, and children rendered inside the Stage. Mirrors
+  a `<Monitor>`, `depth` (0 by default: flat cards, as the DOM draws them;
+  a thickness extrudes them), and children rendered inside the Stage. Mirrors
   fancy-3d-three's `<SceneView>`. Additive; nothing to do.
 - **`<Stage clearColor="transparent">`** shows the page behind the canvas.
 - **`<Monitor background="transparent">` and `bezelThickness={0}`** draw no pane
@@ -62,6 +63,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - CI: re-pin org third-party allowlist to 2614224
 
 ### Fixed
+
+- **`<SceneView>` cards are flat by default, so no dark line runs down an
+  off-centre card's inner edge.** Cards were thin extruded boxes, and in the
+  perspective view the camera saw the inner side face of every off-centre card:
+  a lit, blue-grey 1px line outside its border that the DOM card does not have.
+  A painted node is now a flat panel on the scene plane unless `depth > 0` is
+  passed. `createSceneCard` (exported) builds one such card. Nothing to do.
 
 - **Painted card faces were stretched and skewed.** `createBuilding` (and so
   `createCard3D`) painted every face into a fixed 256 x 256 cell of one atlas,

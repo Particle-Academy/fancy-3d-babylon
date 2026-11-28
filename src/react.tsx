@@ -62,7 +62,7 @@ import {
   type SceneTheme,
   type WorldPlacement,
 } from "@particle-academy/fancy-3d";
-import { createCard3D } from "./primitives";
+import { createCard3D, createPanel } from "./primitives";
 
 /* ------------------------------------------------------------------ */
 /* 2D perspective transform — maps a unit rectangle to a 4-point quad */
@@ -562,7 +562,7 @@ export interface SceneViewProps {
   gridSize?: number;
   /** Rendered inside the Stage, so they can `useStage()` to add their own meshes or drive the camera. */
   children?: ReactNode;
-  /** Card thickness in world units. Defaults to 0.01 (1 scene px), so its sides read as the card's border. */
+  /** Card thickness in world units. Defaults to 0: flat cards, as the DOM draws them. A thickness extrudes each card (`createCard3D`), whose side faces show whenever a card is off-centre. */
   depth?: number;
   className?: string;
   style?: CSSProperties;
@@ -610,6 +610,39 @@ function disposeCard(mesh: Mesh) {
   else material?.dispose(false, true);
 }
 
+/**
+ * One painted Scene node, placed for `<SceneView>`: face on the scene plane at
+ * its (Babylon) placement, facing the front-on camera on +z.
+ *
+ * Flat by default, as the DOM draws a card. A card with thickness shows its
+ * inner side face to the camera whenever it is off-centre: a lit 1px line
+ * outside its border that the DOM card does not have. `depth > 0` extrudes it
+ * with `createCard3D`, thickness behind the face.
+ */
+export function createSceneCard(opts: {
+  scene: BJScene;
+  node: SceneNode;
+  at: WorldPlacement;
+  theme: SceneTheme;
+  depth: number;
+  edgeColor: string;
+}): Mesh {
+  const { scene, node, at, theme, depth, edgeColor } = opts;
+  const name = `scene-node-${node.id}`;
+  const front = { type: "widget" as const, widget: node.widget, pixelWidth: at.pixelWidth, pixelHeight: at.pixelHeight, theme };
+  let mesh: Mesh;
+  if (depth > 0) {
+    mesh = createCard3D({ scene, name, width: at.width, height: at.height, depth, theme, edge: { type: "color", color: edgeColor }, front });
+  } else {
+    mesh = createPanel({ scene, name, width: at.width, height: at.height, surface: front });
+    // A Babylon plane faces -z; turn it to face the camera on +z.
+    mesh.rotation.y = Math.PI;
+  }
+  mesh.position = new Vector3(at.x, at.y, at.z - depth / 2);
+  mesh.metadata = { ...(mesh.metadata ?? {}), nodeId: node.id, kind: node.widget.kind };
+  return mesh;
+}
+
 /** The core's placements in Babylon's left-handed world: x mirrored. */
 export function toBabylonPlacements(placements: WorldPlacement[]): WorldPlacement[] {
   return placements.map((p) => ({ ...p, x: p.x === 0 ? 0 : -p.x }));
@@ -621,7 +654,7 @@ function SceneViewContent({
   background = "theme",
   yaw = 0,
   live,
-  depth = 0.01,
+  depth = 0,
   showGrid = false,
   gridSize = 20,
 }: Omit<SceneViewProps, "className" | "style" | "children">) {
@@ -687,20 +720,7 @@ function SceneViewContent({
     for (const node of painted) {
       const at = placements.find((p) => p.id === node.id);
       if (!at) continue;
-      const mesh = createCard3D({
-        scene: stage.scene,
-        name: `scene-node-${node.id}`,
-        width: at.width,
-        height: at.height,
-        depth,
-        theme: resolved,
-        edge: { type: "color", color: palette.cardBorder },
-        front: { type: "widget", widget: node.widget, pixelWidth: at.pixelWidth, pixelHeight: at.pixelHeight },
-      });
-      // The card's face sits on the scene plane; its thickness goes behind it.
-      mesh.position = new Vector3(at.x, at.y, at.z - depth / 2);
-      mesh.metadata = { ...(mesh.metadata ?? {}), nodeId: node.id, kind: node.widget.kind };
-      meshes.push(mesh);
+      meshes.push(createSceneCard({ scene: stage.scene, node, at, theme: resolved, depth, edgeColor: palette.cardBorder }));
     }
     return () => meshes.forEach(disposeCard);
     // eslint-disable-next-line react-hooks/exhaustive-deps
