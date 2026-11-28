@@ -14,6 +14,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.4.1] — 2026-11-28
+
+### Fixed
+
+- **A `<Stage>`, a `<SceneView>` or the `<Canvas>` engine now releases its WebGL
+  context when it unmounts.** Babylon's `engine.dispose()` only loses the
+  context when the engine is created with `loseContextOnDispose: true`, and
+  neither engine was, so each unmounted view held its context until garbage
+  collection. Chrome keeps at most 16: past that it logged "Too many active
+  WebGL contexts. Oldest context will be lost." Both engines now pass the
+  option. Nothing to do on upgrade.
+
 ## [0.4.0] — 2026-11-28
 
 ### Added

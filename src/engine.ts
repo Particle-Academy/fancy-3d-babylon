@@ -35,7 +35,8 @@ export const babylonEngine: CanvasEngine = {
     overlay.dataset.fancy3dCanvasEngine = "babylon";
     host.appendChild(overlay);
 
-    const engine = new BABYLON.Engine(overlay, true, { preserveDrawingBuffer: true, stencil: true });
+    // loseContextOnDispose: dispose() releases the WebGL context, not only at GC.
+    const engine = new BABYLON.Engine(overlay, true, { preserveDrawingBuffer: true, stencil: true, loseContextOnDispose: true });
     const scene = new BABYLON.Scene(engine);
     scene.clearColor = new BABYLON.Color4(0, 0, 0, 0);
 

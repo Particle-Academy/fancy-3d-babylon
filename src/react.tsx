@@ -288,7 +288,9 @@ export function Stage({
     const overlay = overlayRef.current;
     if (!canvas || !overlay) return;
 
-    const engine = new Engine(canvas, true, { stencil: true, preserveDrawingBuffer: true });
+    // loseContextOnDispose: dispose() then releases the WebGL context too, rather
+    // than leaving it alive until GC (Chrome keeps 16 and evicts the oldest).
+    const engine = new Engine(canvas, true, { stencil: true, preserveDrawingBuffer: true, loseContextOnDispose: true });
     const scene = new BJScene(engine);
     scene.clearColor = clearColorOf(clearColor);
 
