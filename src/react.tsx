@@ -42,11 +42,27 @@ import {
   useContext,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type CSSProperties,
   type ReactNode,
 } from "react";
+import { MultiMaterial } from "@babylonjs/core/Materials/multiMaterial";
+import {
+  FIT_PADDING,
+  SCENE_PALETTES,
+  fitZoom,
+  frameScene,
+  resolveSceneTheme,
+  sceneBounds,
+  sceneToWorld,
+  type Scene as FancyScene,
+  type SceneNode,
+  type SceneTheme,
+  type WorldPlacement,
+} from "@particle-academy/fancy-3d";
+import { createCard3D } from "./primitives";
 
 /* ------------------------------------------------------------------ */
 /* 2D perspective transform — maps a unit rectangle to a 4-point quad */
@@ -125,6 +141,23 @@ interface StageContextValue {
 
 const StageContext = createContext<StageContextValue | null>(null);
 
+/**
+ * Render-buffer px to CSS px, per axis, for projecting a Monitor's corners onto
+ * its DOM overlay. It is the buffer's own ratio to the canvas's CSS box, never
+ * `devicePixelRatio` (the engine does not adapt to the device ratio, so the two
+ * differ on every HiDPI screen).
+ */
+export function overlayScale(renderW: number, renderH: number, cssW: number, cssH: number): [number, number] {
+  return [renderW > 0 && cssW > 0 ? cssW / renderW : 1, renderH > 0 && cssH > 0 ? cssH / renderH : 1];
+}
+
+/** A Stage background: a CSS hex colour, or `"transparent"`. */
+export function clearColorOf(color: string): Color4 {
+  if (color === "transparent") return new Color4(0, 0, 0, 0);
+  const c = Color4.FromHexString(color.length === 7 ? `${color}ff` : color);
+  return new Color4(c.r, c.g, c.b, 1);
+}
+
 export function useStage(): StageContextValue {
   const ctx = useContext(StageContext);
   if (!ctx) throw new Error("useStage() must be called inside <Stage>");
@@ -145,7 +178,7 @@ export interface StageProps {
   cameraAlpha?: number;
   /** Initial camera beta (vertical angle). Defaults to π/2.4. */
   cameraBeta?: number;
-  /** Background clear color. Defaults to a near-black. */
+  /** Background clear color (CSS hex), or `"transparent"` to show the page behind the canvas. Defaults to a near-black. */
   clearColor?: string;
   /** Disable the default lights / camera if you want to set your own. */
   bare?: boolean;
@@ -191,8 +224,7 @@ export function Stage({
 
     const engine = new Engine(canvas, true, { stencil: true, preserveDrawingBuffer: true });
     const scene = new BJScene(engine);
-    const c = Color4.FromHexString(clearColor);
-    scene.clearColor = new Color4(c.r, c.g, c.b, 1);
+    scene.clearColor = clearColorOf(clearColor);
 
     if (!bare) {
       const cam = new ArcRotateCamera(
@@ -287,9 +319,13 @@ export interface MonitorProps {
   rotationY?: number;
   /** Bezel color. Defaults to a near-black frame. */
   bezel?: string;
-  /** Bezel thickness in world units. Defaults to 0.06. */
+  /** Bezel thickness in world units. Defaults to 0.06; 0 draws no bezel. */
   bezelThickness?: number;
-  /** Background color visible behind the React content. */
+  /**
+   * Background color visible behind the React content, or `"transparent"`
+   * when the content brings its own surface (a rounded card): the pane is then
+   * not drawn, so nothing square shows around the content's corners.
+   */
   background?: string;
   /** Design-time pixel width for the children. Defaults to `width * 360`. */
   pixelWidth?: number;
@@ -325,17 +361,21 @@ export function Monitor({
   // Build the bezel + invisible projection-target plane.
   useEffect(() => {
     const { scene } = stage;
-    const bezelMesh = MeshBuilder.CreateBox(`${name}-bezel`, {
-      width: width + bezelThickness * 2,
-      height: height + bezelThickness * 2,
-      depth: bezelThickness,
-    }, scene);
-    bezelMesh.position = new Vector3(position[0], position[1], position[2]);
-    bezelMesh.rotation.y = rotationY;
-    const bezelMat = new StandardMaterial(`${name}-bezel-mat`, scene);
-    bezelMat.diffuseColor = Color3.FromHexString(bezel);
-    bezelMat.specularColor = new Color3(0.05, 0.05, 0.05);
-    bezelMesh.material = bezelMat;
+    let bezelMesh: Mesh | null = null;
+    if (bezelThickness > 0) {
+      bezelMesh = MeshBuilder.CreateBox(`${name}-bezel`, {
+        width: width + bezelThickness * 2,
+        height: height + bezelThickness * 2,
+        depth: bezelThickness,
+      }, scene);
+      bezelMesh.position = new Vector3(position[0], position[1], position[2]);
+      bezelMesh.rotation.y = rotationY;
+      const bezelMat = new StandardMaterial(`${name}-bezel-mat`, scene);
+      bezelMat.diffuseColor = Color3.FromHexString(bezel);
+      bezelMat.specularColor = new Color3(0.05, 0.05, 0.05);
+      bezelMesh.material = bezelMat;
+    }
+    const transparent = background === "transparent";
 
     // Inner pane the overlay tracks. Its background fills behind the React
     // overlay (in case the overlay is briefly mispositioned); the React
@@ -351,15 +391,18 @@ export function Monitor({
     const offset = Vector3.TransformNormal(forward.scale(bezelThickness / 2 + 0.001), rot);
     pane.position.addInPlace(offset);
     const paneMat = new StandardMaterial(`${name}-pane-mat`, scene);
-    paneMat.diffuseColor = Color3.FromHexString(background);
-    paneMat.emissiveColor = Color3.FromHexString(background).scale(0.4);
+    const paneColor = Color3.FromHexString(transparent ? "#000000" : background);
+    paneMat.diffuseColor = paneColor;
+    paneMat.emissiveColor = paneColor.scale(0.4);
     pane.material = paneMat;
+    // A transparent Monitor still needs its pane as the projection target; it is just not drawn.
+    pane.isVisible = !transparent;
     pane.metadata = { fancy3d: "screen", screenName: name };
     meshRef.current = pane;
 
     return () => {
       pane.dispose();
-      bezelMesh.dispose();
+      bezelMesh?.dispose();
       meshRef.current = null;
     };
   }, [stage, name, width, height, bezel, bezelThickness, background, position, rotationY]);
@@ -380,7 +423,9 @@ export function Monitor({
       const viewport = cam.viewport.toGlobal(renderW, renderH);
       const tm = stage.scene.getTransformMatrix();
       const identity = Matrix.Identity();
-      const wm = mesh.getWorldMatrix();
+      // computeWorldMatrix, not getWorldMatrix: a hidden pane is skipped by the
+      // render loop, so its cached matrix would never be refreshed.
+      const wm = mesh.computeWorldMatrix(true);
 
       const halfW = width / 2;
       const halfH = height / 2;
@@ -426,15 +471,19 @@ export function Monitor({
       const zStr = String(depthZIndex);
       if (overlay.style.zIndex !== zStr) overlay.style.zIndex = zStr;
 
-      const dpr = window.devicePixelRatio || 1;
+      // Projected points are in render-buffer px; the overlay is in CSS px.
+      // The ratio between them is the buffer's, NOT devicePixelRatio: this
+      // engine does not adapt to the device ratio, so dividing by dpr shrank
+      // every overlay on a HiDPI screen and slid it onto its neighbours.
+      const [sx, sy] = overlayScale(renderW, renderH, stage.canvas.clientWidth, stage.canvas.clientHeight);
       const w0 = innerSize.current.w;
       const h0 = innerSize.current.h;
       const t = quadToQuad(
         w0, h0,
-        projected[0].x / dpr, projected[0].y / dpr,
-        projected[1].x / dpr, projected[1].y / dpr,
-        projected[2].x / dpr, projected[2].y / dpr,
-        projected[3].x / dpr, projected[3].y / dpr
+        projected[0].x * sx, projected[0].y * sy,
+        projected[1].x * sx, projected[1].y * sy,
+        projected[2].x * sx, projected[2].y * sy,
+        projected[3].x * sx, projected[3].y * sy
       );
 
       if (overlay.style.display !== "block") overlay.style.display = "block";
@@ -470,12 +519,242 @@ export function Monitor({
         transformOrigin: "0 0",
         pointerEvents: "auto",
         overflow: "hidden",
-        background,
-        borderRadius: 4,
+        background: background === "transparent" ? "transparent" : background,
+        borderRadius: background === "transparent" ? 0 : 4,
         display: "none",
       }}
     >
       {children}
     </div>
   );
+}
+
+/* ------------------------------------------------------------------ */
+/* SceneView — a fancy-3d Scene, as the DOM renderer shows it          */
+/* ------------------------------------------------------------------ */
+
+export interface SceneViewProps {
+  /** The scene: the same JSON the DOM `<Canvas>` renders. */
+  scene: FancyScene;
+  /** Card theme. Default `"auto"`: the page's mode, read as react-fancy (and so the DOM renderer) reads it. */
+  theme?: SceneTheme | "auto";
+  /**
+   * The canvas behind the cards: `"theme"` (default) for the palette's canvas
+   * colour, `"transparent"` to show the host's own background (so a page that
+   * styles its DOM canvas shows the same surface here), or a CSS hex colour.
+   */
+  background?: "theme" | "transparent" | (string & {});
+  /** Swing the camera around the scene, in radians; positive moves it to the viewer's right. */
+  yaw?: number;
+  /**
+   * Mount a node as LIVE React on a `<Monitor>` instead of a painted card:
+   * return its content (e.g. `domAdapter.render(node.widget, ...)`), or
+   * nothing to paint it. Live content is sized to the node, so it lays out
+   * exactly as it does in the DOM.
+   */
+  live?: (node: SceneNode) => ReactNode | null | undefined;
+  /**
+   * Draw the DOM `<Canvas showGrid gridStyle="dots">` dot grid behind the
+   * cards, at the same size, colour and offset, so the surface matches too.
+   */
+  showGrid?: boolean;
+  /** Grid spacing in scene px. Defaults to 20, as `<Canvas>`. */
+  gridSize?: number;
+  /** Rendered inside the Stage, so they can `useStage()` to add their own meshes or drive the camera. */
+  children?: ReactNode;
+  /** Card thickness in world units. Defaults to 0.01 (1 scene px), so its sides read as the card's border. */
+  depth?: number;
+  className?: string;
+  style?: CSSProperties;
+}
+
+/**
+ * Render a fancy-3d `Scene` on Babylon.js so it looks like the DOM renderer's
+ * view of the same Scene: the core's palette, the core's unit scale
+ * (`sceneToWorld`), and the core's framing (`frameScene`: level, front-on, at
+ * the DOM `<Canvas fitOnMount>` zoom). Drag to orbit; the framing resets when
+ * the scene's extent, the viewport or `yaw` changes. Mirrors fancy-3d-three's
+ * `<SceneView>`.
+ *
+ * Babylon.js is left-handed: from the front-on camera (+z) world +x is on the
+ * viewer's LEFT, so this component mirrors the core's x (which points right)
+ * at its own boundary. Callers pass the same Scene they give the DOM renderer.
+ */
+export function SceneView({ className, style, children, ...props }: SceneViewProps) {
+  return (
+    <Stage clearColor="transparent" className={className} style={style}>
+      <SceneViewContent {...props} />
+      {children}
+    </Stage>
+  );
+}
+
+function useSceneTheme(theme: SceneTheme | "auto", el: Element): SceneTheme {
+  const [resolved, setResolved] = useState<SceneTheme>(() => resolveSceneTheme(theme, el));
+  useEffect(() => {
+    const update = () => setResolved(resolveSceneTheme(theme, el));
+    update();
+    if (theme !== "auto" || typeof MutationObserver === "undefined") return;
+    // Follow the page when it switches mode, as the DOM renderer's cards do.
+    const mo = new MutationObserver(update);
+    mo.observe(document.documentElement, { attributes: true, subtree: true, attributeFilter: ["class", "data-theme"] });
+    return () => mo.disconnect();
+  }, [theme, el]);
+  return resolved;
+}
+
+function disposeCard(mesh: Mesh) {
+  const material = mesh.material;
+  mesh.dispose(false, false);
+  if (material instanceof MultiMaterial) material.dispose(false, true, true);
+  else material?.dispose(false, true);
+}
+
+/** The core's placements in Babylon's left-handed world: x mirrored. */
+export function toBabylonPlacements(placements: WorldPlacement[]): WorldPlacement[] {
+  return placements.map((p) => ({ ...p, x: p.x === 0 ? 0 : -p.x }));
+}
+
+function SceneViewContent({
+  scene,
+  theme = "auto",
+  background = "theme",
+  yaw = 0,
+  live,
+  depth = 0.01,
+  showGrid = false,
+  gridSize = 20,
+}: Omit<SceneViewProps, "className" | "style" | "children">) {
+  const stage = useStage();
+  const resolved = useSceneTheme(theme, stage.canvas);
+  const palette = SCENE_PALETTES[resolved];
+  const placements = useMemo(() => toBabylonPlacements(sceneToWorld(scene)), [scene]);
+  const liveContent = new Map<string, ReactNode>();
+  if (live) {
+    for (const node of scene.nodes) {
+      const content = live(node);
+      if (content != null && content !== false) liveContent.set(node.id, content);
+    }
+  }
+
+  // The surface: with a grid, the WebGL canvas clears transparent and the
+  // Stage's own box carries the colour and the dots, as the DOM Canvas does.
+  const surface = background === "theme" ? palette.canvas : background;
+  useEffect(() => {
+    const clear = showGrid ? "transparent" : surface;
+    stage.scene.clearColor = clearColorOf(clear);
+    const box = stage.canvas.parentElement;
+    if (box) box.style.backgroundColor = showGrid && surface !== "transparent" ? surface : "";
+  }, [stage, surface, showGrid]);
+
+  // Frame the camera: level, front-on, at the DOM fit's scale. Keyed on the
+  // scene's extent rather than its data, so editing a value does not throw
+  // away the user's orbit.
+  const extent = JSON.stringify(sceneBounds(scene));
+  useEffect(() => {
+    const { scene: bj, canvas, engine } = stage;
+    const frame = () => {
+      const cam = bj.activeCamera as ArcRotateCamera | null;
+      const width = canvas.clientWidth;
+      const height = canvas.clientHeight;
+      if (!cam || !width || !height) return;
+      engine.resize();
+      paintGrid(stage.canvas.parentElement, showGrid, scene, width, height, gridSize, palette.grid);
+      const f = frameScene(scene, { width, height, fovY: cam.fov });
+      // Babylon's ArcRotateCamera: alpha pi/2 is on +z. With x mirrored, a
+      // growing alpha swings the camera to the viewer's right.
+      cam.upperBetaLimit = Math.PI / 2;
+      cam.lowerRadiusLimit = Math.min(cam.lowerRadiusLimit ?? f.distance, f.distance / 4);
+      cam.upperRadiusLimit = Math.max(cam.upperRadiusLimit ?? f.distance, f.distance * 4);
+      cam.target = new Vector3(...f.target);
+      cam.alpha = Math.PI / 2 + yaw;
+      cam.beta = f.beta;
+      cam.radius = f.distance;
+    };
+    frame();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(frame);
+    ro.observe(canvas);
+    return () => ro.disconnect();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stage, extent, yaw, showGrid, gridSize, palette.grid]);
+
+  // Painted cards: rebuilt only when a painted node, the theme or the depth changes.
+  const painted = scene.nodes.filter((n) => !liveContent.has(n.id));
+  const paintedKey = JSON.stringify([painted, resolved, depth]);
+  useEffect(() => {
+    const meshes: Mesh[] = [];
+    for (const node of painted) {
+      const at = placements.find((p) => p.id === node.id);
+      if (!at) continue;
+      const mesh = createCard3D({
+        scene: stage.scene,
+        name: `scene-node-${node.id}`,
+        width: at.width,
+        height: at.height,
+        depth,
+        theme: resolved,
+        edge: { type: "color", color: palette.cardBorder },
+        front: { type: "widget", widget: node.widget, pixelWidth: at.pixelWidth, pixelHeight: at.pixelHeight },
+      });
+      // The card's face sits on the scene plane; its thickness goes behind it.
+      mesh.position = new Vector3(at.x, at.y, at.z - depth / 2);
+      mesh.metadata = { ...(mesh.metadata ?? {}), nodeId: node.id, kind: node.widget.kind };
+      meshes.push(mesh);
+    }
+    return () => meshes.forEach(disposeCard);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stage, paintedKey, placements]);
+
+  return (
+    <>
+      {[...liveContent.entries()].map(([id, content]) => {
+        const at = placements.find((p) => p.id === id);
+        return at ? <LiveNode key={id} id={id} at={at} content={content} /> : null;
+      })}
+    </>
+  );
+}
+
+function LiveNode({ id, at, content }: { id: string; at: WorldPlacement; content: ReactNode }) {
+  const position = useMemo<[number, number, number]>(() => [at.x, at.y, at.z], [at.x, at.y, at.z]);
+  return (
+    // Turned to face the +z camera, so the overlay reads left-to-right.
+    <Monitor
+      name={id}
+      position={position}
+      rotationY={Math.PI}
+      width={at.width}
+      height={at.height}
+      pixelWidth={at.pixelWidth}
+      pixelHeight={at.pixelHeight}
+      bezelThickness={0}
+      background="transparent"
+    >
+      {content}
+    </Monitor>
+  );
+}
+
+/**
+ * The DOM Canvas's dot grid on a Stage's box: same dot, spacing x zoom, and the
+ * same offset `fitOnMount` pans to, from the core's `fitZoom`.
+ */
+function paintGrid(box: HTMLElement | null, on: boolean, scene: FancyScene, width: number, height: number, gridSize: number, color: string) {
+  if (!box) return;
+  const b = sceneBounds(scene);
+  if (!on || !b) {
+    box.style.backgroundImage = "";
+    box.style.backgroundSize = "";
+    box.style.backgroundPosition = "";
+    return;
+  }
+  const zoom = fitZoom(b, width, height);
+  const contentW = b.maxX - b.minX + FIT_PADDING * 2;
+  const contentH = b.maxY - b.minY + FIT_PADDING * 2;
+  const panX = (width - contentW * zoom) / 2 - b.minX * zoom + FIT_PADDING * zoom;
+  const panY = (height - contentH * zoom) / 2 - b.minY * zoom + FIT_PADDING * zoom;
+  box.style.backgroundImage = `radial-gradient(circle, ${color} 1px, transparent 1px)`;
+  box.style.backgroundSize = `${gridSize * zoom}px ${gridSize * zoom}px`;
+  box.style.backgroundPosition = `${panX}px ${panY}px`;
 }

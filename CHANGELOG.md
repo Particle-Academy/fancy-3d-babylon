@@ -14,19 +14,70 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- **`<SceneView scene={scene} />` renders a fancy-3d Scene on Babylon.js the way
+  the DOM renderer shows it.** Same theme, same scale, same spacing, and a level,
+  front-on camera at the DOM `<Canvas fitOnMount>` zoom, all from the core's one
+  definition (`sceneToWorld`, `frameScene`, `SCENE_PALETTES`). Options: `theme`,
+  `background` (`"theme"` | `"transparent"` | a colour), `showGrid` / `gridSize`
+  (the DOM Canvas dot grid), `yaw`, `live(node)` to mount a node as live React on
+  a `<Monitor>`, `depth`, and children rendered inside the Stage. Mirrors
+  fancy-3d-three's `<SceneView>`. Additive; nothing to do.
+- **`<Stage clearColor="transparent">`** shows the page behind the canvas.
+- **`<Monitor background="transparent">` and `bezelThickness={0}`** draw no pane
+  and no bezel, for live content that brings its own (rounded) card surface.
+- Widget surfaces, `createCard3D` and `createWidgetTexture` take an optional
+  `theme`.
+
 ### Changed
 
+- **BREAKING (visual): painted widgets follow the page theme, in the DOM card's
+  colours and proportions.** The painter was a private copy that always drew a
+  dark (`#0f172a`) card with text about twice the DOM card's size, so a scene the
+  DOM rendered light came out dark here, with a white live card in the middle of
+  it. `paintWidget` is now the core's (`@particle-academy/fancy-3d`), shared with
+  fancy-3d-three: light on a light page, dark under `.dark` / `[data-theme="dark"]`, at
+  the DOM card's metrics. **To keep the old look, pass `theme: "dark"`** on the
+  widget surface or to `createCard3D`; otherwise do nothing.
+- **BREAKING (visual): one unit scale and one default node size, the core's.**
+  Widget textures auto-size at `PX_PER_UNIT` (100) scene px per world unit
+  (was 120), `createBabylonAdapter` planes use
+  `1 / PX_PER_UNIT` (was `1 / 180`), `placeOnGrid` defaults to the same scale
+  (was `1 / 120`), and a node with no `size` is 240 x 150 everywhere (the layouts
+  and `sceneBounds` assumed 200 x 120 while the core and DOM used 240 x 150).
+  If you placed nodes with these defaults and tuned a camera around them, pass
+  the old `scale` to `placeOnGrid`, or move the camera; the new numbers are the
+  ones the DOM view and `<SceneView>` agree on.
+- `createCard3D`'s default edge is the theme's card edge, not a near-black.
+- **BREAKING: needs `@particle-academy/fancy-3d` 0.6.0 or later.** The shared
+  `paintWidget`, palettes, `sceneToWorld` and `frameScene` are imported from it.
+  Upgrade the core with this package; nothing else to do. (Release order: the
+  core first, then this package with its peer floor raised to `>=0.6 <2.0`.)
 - **CI: the lab-certificate gate verifies against the lab's rotated key list.**
   The lab's first signing key is retired: certificates it already issued still
   verify, and nothing new it signs ever can. Consumers do nothing.
-
 - Rebranded the display name to Fancy Dev Kit (README and package description). Package names, the npm scope, URLs and the `fancy-ui` MCP id are unchanged.
 - **Docs:** `AGENTS.md` added: the guide to using this package (install, its entries on the Fancy MCP catalog server, API essentials, traps), and it ships in the package. `CONTRIBUTING.md` added for the contributor notes, with `CLAUDE.md` as a symlink to it. The README points to the MCP server and to `AGENTS.md`. No code changed; nothing to do.
 - CI: re-pin org third-party allowlist to 2614224
 
 ### Fixed
 
+- **Painted card faces were stretched and skewed.** `createBuilding` (and so
+  `createCard3D`) painted every face into a fixed 256 x 256 cell of one atlas,
+  so a widget on a wide card was squeezed into a square and stretched back out.
+  Each face now gets its own material, painted at that face's own size.
+- **Painted UI surfaces were lit,** so a white card read grey on one side and
+  blown out on the other. Widget and paint surfaces are now unlit and show their
+  palette's exact colours, as the three.js adapter's always were.
+- **On a HiDPI screen, a `<Monitor>`'s live content shrank and slid onto its
+  neighbours.** The overlay divided the projected corners by `devicePixelRatio`,
+  but the engine does not adapt to the device ratio, so the render buffer is
+  already in CSS px. It now uses the buffer's own ratio to the canvas.
+- A `<Stage clearColor>` given as a 6-digit hex is honoured on every supported
+  Babylon.js major (it is parsed as `#RRGGBBff`).
 - **Docs:** the README no longer shows a `<Card3D>` React component or a `Screen` export from `/react`; neither exists. `/react` exports `<Stage>`, `<Monitor>` and `useStage`, and extruded cards are the `createCard3D` mesh primitive from the root entry. The `<Stage>` example now uses its real camera props (`cameraRadius`, `cameraTarget`) and the layout examples use the real options (`scale`; `radius`, `arc`). Docs only; nothing to do.
+
 
 ## 0.2.1 — 2026-11-13
 

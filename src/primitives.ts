@@ -8,13 +8,16 @@
  * Every primitive returns a `Mesh`, ready to position in your scene.
  */
 import { Color3 } from "@babylonjs/core/Maths/math.color";
-import { Vector3, Vector4 } from "@babylonjs/core/Maths/math.vector";
+import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import { DynamicTexture } from "@babylonjs/core/Materials/Textures/dynamicTexture";
 import { Mesh } from "@babylonjs/core/Meshes/mesh";
 import { MeshBuilder } from "@babylonjs/core/Meshes/meshBuilder";
 import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
+import { MultiMaterial } from "@babylonjs/core/Materials/multiMaterial";
+import { SubMesh } from "@babylonjs/core/Meshes/subMesh";
 import type { Scene } from "@babylonjs/core/scene";
-import type { WidgetSpec } from "@particle-academy/fancy-3d";
+import type { SceneTheme, WidgetSpec } from "@particle-academy/fancy-3d";
+import { PX_PER_UNIT, scenePalette } from "@particle-academy/fancy-3d";
 import { TEX_SCALE, paintWidget } from "./painters";
 
 export type PaintFn = (ctx: CanvasRenderingContext2D, width: number, height: number) => void;
@@ -22,12 +25,21 @@ export type PaintFn = (ctx: CanvasRenderingContext2D, width: number, height: num
 export type SurfaceContent =
   | { type: "color"; color: string }
   | { type: "paint"; paint: PaintFn; pixelWidth?: number; pixelHeight?: number; transparent?: boolean }
-  | { type: "widget"; widget: WidgetSpec; pixelWidth?: number; pixelHeight?: number; selected?: boolean };
+  | {
+      type: "widget";
+      widget: WidgetSpec;
+      /** The widget's size in scene px. Defaults to the world size at `PX_PER_UNIT`. */
+      pixelWidth?: number;
+      pixelHeight?: number;
+      selected?: boolean;
+      /** Card theme. Default: the page's mode, as the DOM renderer reads it. */
+      theme?: SceneTheme | "auto";
+    };
 
-/** Default pixel density when a primitive auto-sizes a widget surface from
- *  world-space dimensions (1 world unit ≈ 1 meter). Higher values produce
- *  sharper textures at the cost of GPU memory. */
-const DEFAULT_DENSITY = 120;
+/** Texture px per world unit when a surface is sized from world dimensions:
+ *  the core's one unit scale, so a painted widget is laid out at its scene
+ *  size (sharpness comes from TEX_SCALE, not from a bigger layout). */
+const DEFAULT_DENSITY = PX_PER_UNIT;
 const MAX_TEXTURE_AXIS = 1024;
 
 function autoPixelSize(worldWidth: number, worldHeight: number, density = DEFAULT_DENSITY) {
@@ -85,14 +97,24 @@ function buildSurface(
   if (surface.type === "paint") {
     surface.paint(ctx, w, h);
   } else {
-    paintWidget(ctx, surface.widget, w, h, surface.selected ?? false);
+    paintWidget(ctx, surface.widget, w, h, surface.selected ?? false, { theme: surface.theme });
   }
   tex.update(false);
 
-  mat.diffuseTexture = tex;
+  // UI surfaces are unlit, so a painted card shows its palette's exact colours
+  // whatever the scene lighting: the same choice the three.js adapter makes
+  // with MeshBasicMaterial. Lit, a white card came out grey on one side and
+  // blown out on the other, which no longer matched the DOM card.
+  // With lighting disabled, StandardMaterial's colour is emissiveColor PLUS the
+  // emissive texture (diffuse contributes nothing without lights), so the
+  // colour must be black for the texture to show as itself. Alpha comes from
+  // the same texture through opacityTexture.
+  mat.disableLighting = true;
+  mat.diffuseColor = new Color3(0, 0, 0);
+  mat.specularColor = new Color3(0, 0, 0);
+  mat.emissiveColor = new Color3(0, 0, 0);
   mat.emissiveTexture = tex;
-  mat.emissiveColor = new Color3(0.6, 0.6, 0.6);
-  if (tex.hasAlpha) mat.useAlphaFromDiffuseTexture = true;
+  if (tex.hasAlpha) mat.opacityTexture = tex;
 
   return { material: mat, texture: tex };
 }
@@ -174,56 +196,36 @@ export function createBuilding(opts: BuildingOpts): Mesh {
     return box;
   }
 
-  // Per-face surfaces — Babylon's CreateBox supports `faceUV` to map sub-rects
-  // of a single texture onto each face. We composite 6 sub-textures into one.
-  const faceW = 256;
-  const faceH = 256;
-  const atlasW = faceW * 3;
-  const atlasH = faceH * 2;
-  const tex = new DynamicTexture(`${name}-atlas`, { width: atlasW * TEX_SCALE, height: atlasH * TEX_SCALE }, opts.scene, true);
-  tex.vScale = -1;
-  tex.vOffset = 1;
-  const ctx = tex.getContext() as CanvasRenderingContext2D;
-  ctx.scale(TEX_SCALE, TEX_SCALE);
-
-  const faceUV: Vector4[] = [];
-  BOX_FACE_ORDER.forEach((face, i) => {
-    const col = i % 3;
-    const row = Math.floor(i / 3);
-    const fx = col * faceW;
-    const fy = row * faceH;
+  // Per-face surfaces: one material per face, each painted at that face's own
+  // size. (This used to paint every face into a fixed 256 x 256 cell of one
+  // atlas, so a widget on a wide card was squeezed into a square and then
+  // stretched back out: skewed text and a crowded layout.)
+  const faceSize: Record<BoxFace, [number, number]> = {
+    front: [opts.width, opts.height],
+    back: [opts.width, opts.height],
+    right: [opts.depth, opts.height],
+    left: [opts.depth, opts.height],
+    top: [opts.width, opts.depth],
+    bottom: [opts.width, opts.depth],
+  };
+  const multi = new MultiMaterial(`${name}-mat`, opts.scene);
+  BOX_FACE_ORDER.forEach((face) => {
     const surface = opts.faces?.[face] ?? opts.surface ?? { type: "color", color: "#475569" };
-    ctx.save();
-    ctx.translate(fx, fy);
-    if (surface.type === "color") {
-      ctx.fillStyle = surface.color;
-      ctx.fillRect(0, 0, faceW, faceH);
-    } else if (surface.type === "paint") {
-      surface.paint(ctx, faceW, faceH);
-    } else {
-      paintWidget(ctx, surface.widget, faceW, faceH, surface.selected ?? false);
-    }
-    ctx.restore();
-
-    // UV rect for this face within the atlas.
-    faceUV.push(new Vector4(fx / atlasW, 1 - (fy + faceH) / atlasH, (fx + faceW) / atlasW, 1 - fy / atlasH));
+    const [worldWidth, worldHeight] = faceSize[face];
+    multi.subMaterials.push(buildSurface(opts.scene, `${name}-${face}`, surface, { worldWidth, worldHeight }).material);
   });
-  tex.update(false);
-
-  const mat = new StandardMaterial(`${name}-mat`, opts.scene);
-  mat.diffuseTexture = tex;
-  mat.emissiveTexture = tex;
-  mat.emissiveColor = new Color3(0.4, 0.4, 0.4);
-  mat.specularColor = new Color3(0.05, 0.05, 0.05);
 
   const box = MeshBuilder.CreateBox(name, {
     width: opts.width,
     height: opts.height,
     depth: opts.depth,
-    faceUV,
     wrap: true,
   }, opts.scene);
-  box.material = mat;
+  // CreateBox emits its faces in BOX_FACE_ORDER, 4 vertices and 6 indices each.
+  box.subMeshes = [];
+  const vertices = box.getTotalVertices();
+  BOX_FACE_ORDER.forEach((_, i) => new SubMesh(i, 0, vertices, i * 6, 6, box));
+  box.material = multi;
   return box;
 }
 
@@ -373,14 +375,18 @@ export interface Card3DOpts {
   depth?: number;
   /** Surface for the front face (the visible UI). */
   front: SurfaceContent;
-  /** Surface for the side and back faces. Defaults to a dark color. */
+  /** Surface for the side and back faces. Defaults to the theme's card edge. */
   edge?: SurfaceContent;
+  /** Theme for a widget front and the default edge. Default: the page's mode. */
+  theme?: SceneTheme | "auto";
 }
 
 export function createCard3D(opts: Card3DOpts): Mesh {
   const name = opts.name ?? "card3d";
   const depth = opts.depth ?? 0.06;
-  const edge = opts.edge ?? { type: "color" as const, color: "#0b0f17" };
+  const edge = opts.edge ?? { type: "color" as const, color: scenePalette(opts.theme).edge };
+  const front: SurfaceContent =
+    opts.front.type === "widget" && opts.theme && !opts.front.theme ? { ...opts.front, theme: opts.theme } : opts.front;
   return createBuilding({
     scene: opts.scene,
     name,
@@ -388,7 +394,7 @@ export function createCard3D(opts: Card3DOpts): Mesh {
     height: opts.height,
     depth,
     faces: {
-      front: opts.front,
+      front,
       back: edge,
       top: edge,
       bottom: edge,
@@ -603,7 +609,8 @@ export function createWidgetTexture(
   widget: WidgetSpec,
   pixelWidth: number,
   pixelHeight: number,
-  selected = false
+  selected = false,
+  theme?: SceneTheme | "auto"
 ): DynamicTexture {
   const tex = new DynamicTexture(name, { width: pixelWidth * TEX_SCALE, height: pixelHeight * TEX_SCALE }, scene, true);
   tex.vScale = -1;
@@ -611,7 +618,7 @@ export function createWidgetTexture(
   tex.hasAlpha = true;
   const ctx = tex.getContext() as CanvasRenderingContext2D;
   ctx.scale(TEX_SCALE, TEX_SCALE);
-  paintWidget(ctx, widget, pixelWidth, pixelHeight, selected);
+  paintWidget(ctx, widget, pixelWidth, pixelHeight, selected, { theme });
   tex.update(false);
   return tex;
 }
