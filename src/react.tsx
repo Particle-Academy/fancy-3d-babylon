@@ -53,7 +53,7 @@ import {
 import { MultiMaterial } from "@babylonjs/core/Materials/multiMaterial";
 import {
   FIT_PADDING,
-  SCENE_PALETTES,
+  scenePalette,
   fitZoom,
   frameScene,
   resolveSceneTheme,
@@ -75,6 +75,7 @@ import {
   type FullscreenMode,
 } from "@particle-academy/fancy-3d/fullscreen";
 import { createCard3D, createPanel } from "./primitives";
+import { defaultColor, defaultColorCss, hex6 } from "./default-colors";
 
 /* ------------------------------------------------------------------ */
 /* 2D perspective transform — maps a unit rectangle to a 4-point quad */
@@ -166,7 +167,8 @@ export function overlayScale(renderW: number, renderH: number, cssW: number, css
 /** A Stage background: a CSS hex colour, or `"transparent"`. */
 export function clearColorOf(color: string): Color4 {
   if (color === "transparent") return new Color4(0, 0, 0, 0);
-  const c = Color4.FromHexString(color.length === 7 ? `${color}ff` : color);
+  const hex = hex6(color);
+  const c = Color4.FromHexString(hex ? `${hex}ff` : color);
   return new Color4(c.r, c.g, c.b, 1);
 }
 
@@ -190,7 +192,7 @@ export interface StageProps {
   cameraAlpha?: number;
   /** Initial camera beta (vertical angle). Defaults to π/2.4. */
   cameraBeta?: number;
-  /** Background clear color (CSS hex), or `"transparent"` to show the page behind the canvas. Defaults to a near-black. */
+  /** Background clear color (CSS hex), or `"transparent"` to show the page behind the canvas. Defaults to `--fancy-3d-stage-bg`, else a near-black. */
   clearColor?: string;
   /** Disable the default lights / camera if you want to set your own. */
   bare?: boolean;
@@ -244,7 +246,7 @@ export function Stage({
   cameraTarget = [0, 1.5, 0],
   cameraAlpha = Math.PI / 2,
   cameraBeta = Math.PI / 2.4,
-  clearColor = "#06080f",
+  clearColor,
   bare = false,
   onReady,
   overlay,
@@ -292,7 +294,7 @@ export function Stage({
     // than leaving it alive until GC (Chrome keeps 16 and evicts the oldest).
     const engine = new Engine(canvas, true, { stencil: true, preserveDrawingBuffer: true, loseContextOnDispose: true });
     const scene = new BJScene(engine);
-    scene.clearColor = clearColorOf(clearColor);
+    scene.clearColor = clearColorOf(clearColor ?? defaultColor("stage", canvas));
 
     if (!bare) {
       const cam = new ArcRotateCamera(
@@ -398,14 +400,15 @@ export interface MonitorProps {
   height: number;
   /** Y-axis rotation in radians. */
   rotationY?: number;
-  /** Bezel color. Defaults to a near-black frame. */
+  /** Bezel color. Defaults to `--fancy-3d-monitor-bezel`, else a near-black frame. */
   bezel?: string;
   /** Bezel thickness in world units. Defaults to 0.06; 0 draws no bezel. */
   bezelThickness?: number;
   /**
    * Background color visible behind the React content, or `"transparent"`
    * when the content brings its own surface (a rounded card): the pane is then
-   * not drawn, so nothing square shows around the content's corners.
+   * not drawn, so nothing square shows around the content's corners. Defaults
+   * to `--fancy-3d-monitor-bg`, else a near-black.
    */
   background?: string;
   /** Design-time pixel width for the children. Defaults to `width * 360`. */
@@ -422,9 +425,9 @@ export function Monitor({
   width,
   height,
   rotationY = 0,
-  bezel = "#0b0f17",
+  bezel,
   bezelThickness = 0.06,
-  background = "#0b1220",
+  background,
   pixelWidth,
   pixelHeight,
   name = "screen",
@@ -452,7 +455,7 @@ export function Monitor({
       bezelMesh.position = new Vector3(position[0], position[1], position[2]);
       bezelMesh.rotation.y = rotationY;
       const bezelMat = new StandardMaterial(`${name}-bezel-mat`, scene);
-      bezelMat.diffuseColor = Color3.FromHexString(bezel);
+      bezelMat.diffuseColor = Color3.FromHexString(bezel ?? defaultColor("bezel", stage.canvas));
       bezelMat.specularColor = new Color3(0.05, 0.05, 0.05);
       bezelMesh.material = bezelMat;
     }
@@ -472,7 +475,7 @@ export function Monitor({
     const offset = Vector3.TransformNormal(forward.scale(bezelThickness / 2 + 0.001), rot);
     pane.position.addInPlace(offset);
     const paneMat = new StandardMaterial(`${name}-pane-mat`, scene);
-    const paneColor = Color3.FromHexString(transparent ? "#000000" : background);
+    const paneColor = Color3.FromHexString(transparent ? "#000000" : (background ?? defaultColor("monitor", stage.canvas)));
     paneMat.diffuseColor = paneColor;
     paneMat.emissiveColor = paneColor.scale(0.4);
     pane.material = paneMat;
@@ -600,7 +603,7 @@ export function Monitor({
         transformOrigin: "0 0",
         pointerEvents: "auto",
         overflow: "hidden",
-        background: background === "transparent" ? "transparent" : background,
+        background: background ?? defaultColorCss("monitor"),
         borderRadius: background === "transparent" ? 0 : 4,
         display: "none",
       }}
@@ -762,7 +765,7 @@ function SceneViewContent({
 }: Omit<SceneViewProps, "className" | "style" | "children" | "overlay" | "fullscreen" | "defaultFullscreen" | "onFullscreenChange" | "fullscreenLabels" | "fullscreenButton" | "ref">) {
   const stage = useStage();
   const resolved = useSceneTheme(theme, stage.canvas);
-  const palette = SCENE_PALETTES[resolved];
+  const palette = useMemo(() => scenePalette(resolved, stage.canvas), [resolved, stage.canvas]);
   const placements = useMemo(() => toBabylonPlacements(sceneToWorld(scene)), [scene]);
   const liveContent = new Map<string, ReactNode>();
   if (live) {

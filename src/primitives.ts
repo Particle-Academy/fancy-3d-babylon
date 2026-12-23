@@ -19,6 +19,7 @@ import type { Scene } from "@babylonjs/core/scene";
 import type { SceneTheme, WidgetSpec } from "@particle-academy/fancy-3d";
 import { PX_PER_UNIT, scenePalette } from "@particle-academy/fancy-3d";
 import { TEX_SCALE, paintWidget } from "./painters";
+import { defaultColor, hex6 } from "./default-colors";
 
 export type PaintFn = (ctx: CanvasRenderingContext2D, width: number, height: number) => void;
 
@@ -53,6 +54,9 @@ function autoPixelSize(worldWidth: number, worldHeight: number, density = DEFAUL
   return { w, h };
 }
 
+/** The element whose theme tokens apply to a scene: the canvas it is drawn on. */
+const canvasOf = (scene: Scene) => scene.getEngine().getRenderingCanvas();
+
 interface SurfaceTexture {
   material: StandardMaterial;
   texture: DynamicTexture | null;
@@ -68,8 +72,9 @@ function buildSurface(
   mat.specularColor = new Color3(0.05, 0.05, 0.05);
 
   if (surface.type === "color") {
-    mat.diffuseColor = Color3.FromHexString(surface.color);
-    mat.emissiveColor = Color3.FromHexString(surface.color).scale(0.15);
+    const color = Color3.FromHexString(hex6(surface.color) ?? surface.color);
+    mat.diffuseColor = color;
+    mat.emissiveColor = color.scale(0.15);
     return { material: mat, texture: null };
   }
 
@@ -174,7 +179,7 @@ export interface BuildingOpts {
   depth: number;
   /** Surface applied to all 6 faces (cheap path). */
   surface?: SurfaceContent;
-  /** Per-face surfaces; missing faces use `surface` or a default grey. */
+  /** Per-face surfaces; missing faces use `surface`, else `--fancy-3d-building` or a default grey. */
   faces?: Partial<Record<BoxFace, SurfaceContent>>;
 }
 
@@ -210,7 +215,7 @@ export function createBuilding(opts: BuildingOpts): Mesh {
   };
   const multi = new MultiMaterial(`${name}-mat`, opts.scene);
   BOX_FACE_ORDER.forEach((face) => {
-    const surface = opts.faces?.[face] ?? opts.surface ?? { type: "color", color: "#475569" };
+    const surface = opts.faces?.[face] ?? opts.surface ?? { type: "color", color: defaultColor("building", canvasOf(opts.scene)) };
     const [worldWidth, worldHeight] = faceSize[face];
     multi.subMaterials.push(buildSurface(opts.scene, `${name}-${face}`, surface, { worldWidth, worldHeight }).material);
   });
@@ -420,7 +425,7 @@ export interface SignOpts {
   postThickness?: number;
   /** Panel surface (color, paint, or widget). */
   surface: SurfaceContent;
-  /** Post color. */
+  /** Post color. Defaults to `--fancy-3d-sign-post`, else a dark grey. */
   postColor?: string;
 }
 
@@ -435,7 +440,7 @@ export function createSign(opts: SignOpts): SignResult {
   const name = opts.name ?? "sign";
   const postHeight = opts.postHeight ?? 1.4;
   const postThickness = opts.postThickness ?? 0.12;
-  const postColor = opts.postColor ?? "#1f2937";
+  const postColor = opts.postColor ?? defaultColor("signPost", canvasOf(opts.scene));
 
   const root = new Mesh(`${name}-root`, opts.scene);
 
@@ -474,7 +479,7 @@ export interface MonitorOpts {
   height: number;
   /** Front-to-back depth of the display chassis. Defaults to 0.18. */
   depth?: number;
-  /** Bezel color. Defaults to near-black. */
+  /** Bezel color. Defaults to `--fancy-3d-monitor-bezel`, else near-black. */
   bezel?: string;
   /** Screen surface — color, paint, or widget. */
   screen: SurfaceContent;
@@ -492,7 +497,7 @@ export interface MonitorResult {
 export function createMonitor(opts: MonitorOpts): MonitorResult {
   const name = opts.name ?? "monitor";
   const depth = opts.depth ?? 0.18;
-  const bezelColor = opts.bezel ?? "#0b0f17";
+  const bezelColor = opts.bezel ?? defaultColor("bezel", canvasOf(opts.scene));
 
   const root = new Mesh(`${name}-root`, opts.scene);
 
