@@ -14,6 +14,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- **`createSign` shows its panel to the default camera.** The panel had one side
+  and it faced away from where `<Stage>` puts the camera, so you saw a post with
+  nothing on it. It now shows on both sides. If you turned the sign round to
+  see it, nothing changes.
+- **`createPanel` and `createBillboard` with `Mesh.DOUBLESIDE` no longer mirror the
+  back.** Text there read backwards. If you flipped the picture yourself to make
+  up for that, remove the flip.
+
 ## [0.5.0] - 2026-12-23
 
 ### Added

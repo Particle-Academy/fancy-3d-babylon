@@ -8,7 +8,7 @@
  * Every primitive returns a `Mesh`, ready to position in your scene.
  */
 import { Color3 } from "@babylonjs/core/Maths/math.color";
-import { Vector3 } from "@babylonjs/core/Maths/math.vector";
+import { Vector3, Vector4 } from "@babylonjs/core/Maths/math.vector";
 import { DynamicTexture } from "@babylonjs/core/Materials/Textures/dynamicTexture";
 import { Mesh } from "@babylonjs/core/Meshes/mesh";
 import { MeshBuilder } from "@babylonjs/core/Meshes/meshBuilder";
@@ -141,7 +141,13 @@ export interface PanelOpts {
 
 export function createPanel(opts: PanelOpts): Mesh {
   const name = opts.name ?? "panel";
-  const m = MeshBuilder.CreatePlane(name, { width: opts.width, height: opts.height, sideOrientation: opts.sideOrientation }, opts.scene);
+  const m = MeshBuilder.CreatePlane(name, {
+    width: opts.width,
+    height: opts.height,
+    sideOrientation: opts.sideOrientation,
+    // DOUBLESIDE only: Babylon reuses the front's UVs on the back, which mirrors text.
+    backUVs: new Vector4(1, 0, 0, 1),
+  }, opts.scene);
   const { material } = buildSurface(opts.scene, name, opts.surface, {
     worldWidth: opts.width,
     worldHeight: opts.height,
@@ -450,6 +456,8 @@ export function createSign(opts: SignOpts): SignResult {
     width: opts.width,
     height: opts.height,
     surface: opts.surface,
+    // A plane faces -Z and <Stage>'s default camera is at +Z.
+    sideOrientation: Mesh.DOUBLESIDE,
   });
   panel.position = new Vector3(0, postHeight + opts.height / 2, 0);
   panel.parent = root;
